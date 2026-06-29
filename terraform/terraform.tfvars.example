@@ -1,0 +1,69 @@
+# terraform.tfvars.example — documented sample values for every root variable.
+#
+# Copy to a real tfvars file (e.g. envs/dev/dev.tfvars) and fill in. Do NOT commit
+# real secrets; this file ships placeholders only. Variables left out fall back to
+# the documented defaults in variables.tf.
+
+# ---- Core project / location (REQUIRED) ----
+project_id = "my-marketing-media-project" # target GCP project ID (new, empty project)
+region     = "us-central1"                 # primary region for subnet + buckets + Agent Engine
+
+# Vertex AI Gemini image/video models run in the "global" endpoint (PRD §3).
+gemini_location = "global"
+
+# Region for Agent Engine. Empty => defaults to var.region.
+agent_engine_location = ""
+
+# ---- Labels (applied to all labelable resources) ----
+labels = {
+  env = "dev"
+  app = "marketing-media-agent"
+}
+
+# ---- IAM principals ----
+# Google Group granted human read access to outputs/uploads (the ONLY human access).
+viewer_group_email = "gcp-marketing-media-viewers@example.com"
+
+# Agent runtime service account account-id (before the @).
+agent_sa_id = "my-agent-sa"
+
+# Optional dedicated Terraform/CI deploy SA (PRD §8). Default: not created.
+create_deploy_sa = false
+deploy_sa_id     = "tf-deployer"
+
+# Principal running `terraform apply`; granted serviceAccountUser on the agent SA so
+# the deploy provisioner can deploy Agent Engine AS the agent SA. Empty => skipped.
+# deployer_principal = "user:you@example.com"
+deployer_principal = ""
+
+# ---- Buckets (names empty => project-derived defaults) ----
+# uploads_bucket_name = "my-marketing-media-project-marketing-media-uploads"
+# brand_bucket_name   = "my-marketing-media-project-marketing-brand-assets"
+# outputs_bucket_name = "my-marketing-media-project-marketing-media-outputs"
+# staging_bucket_name = "my-marketing-media-project-agent-engine-staging"
+uploads_bucket_name = ""
+brand_bucket_name   = ""
+outputs_bucket_name = ""
+staging_bucket_name = ""
+
+# Bucket location. Empty => var.region (regional). Use "US"/"EU" for multi-region.
+bucket_location = ""
+
+# Allow deleting non-empty buckets (true for dev, false for prod).
+force_destroy = false
+
+# Lifecycle (auto-delete) ages in days.
+uploads_lifecycle_age_days = 30
+staging_lifecycle_age_days = 7
+
+# ---- Network ----
+network_name     = "marketing-media-vpc"
+subnet_cidr      = "10.10.0.0/24"
+enable_cloud_nat = false # set true only if a worker agent must reach the public internet
+
+# ---- Agent Engine / models ----
+image_model                  = "gemini-3.1-flash-image"
+video_model                  = "veo-3.1-generate-001"
+agent_display_name           = "marketing-media-orchestrator"
+agent_source_dir             = ".." # path to ADK project root (contains app/ and deployment/)
+agent_runtime_python_version = "3.12"
