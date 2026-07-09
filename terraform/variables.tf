@@ -1,12 +1,12 @@
 # variables.tf — all root inputs for the Marketing Media Agentic System.
-# Every value is parameterized (PRD §5.1 — no hardcoded project/region/names).
+# Every value is parameterized — no hardcoded project/region/names.
 
 ##############################
 # Core project / location
 ##############################
 
 variable "project_id" {
-  description = "Target GCP project ID (assumed a new, empty project per PRD §11)."
+  description = "Target GCP project ID (assumed a new, empty project)."
   type        = string
 }
 
@@ -16,7 +16,7 @@ variable "region" {
 }
 
 variable "gemini_location" {
-  description = "Vertex AI location for the Gemini image/video models. Per PRD §3 these run in the \"global\" endpoint."
+  description = "Vertex AI location for the Gemini image/video models. These models are served from the \"global\" endpoint."
   type        = string
   default     = "global"
 }
@@ -42,8 +42,9 @@ variable "labels" {
 ##############################
 
 variable "viewer_group_email" {
-  description = "Google Group granted human read access (roles/storage.objectViewer) to output/upload buckets, e.g. \"gcp-marketing-media-viewers@example.com\". The ONLY way humans view objects (PRD §4.3, §8)."
+  description = "Google Group granted human read access (roles/storage.objectViewer) to output/upload buckets, e.g. \"gcp-marketing-media-viewers@example.com\". The ONLY way humans view objects. Empty => no human viewer binding (the group is created out-of-band and may not exist yet)."
   type        = string
+  default     = ""
 }
 
 variable "agent_sa_id" {
@@ -53,7 +54,7 @@ variable "agent_sa_id" {
 }
 
 variable "create_deploy_sa" {
-  description = "Whether to create a dedicated Terraform/CI deploy service account with the provisioning roles in PRD §8."
+  description = "Whether to create a dedicated Terraform/CI deploy service account with the provisioning roles."
   type        = bool
   default     = false
 }
@@ -75,19 +76,19 @@ variable "deployer_principal" {
 ##############################
 
 variable "uploads_bucket_name" {
-  description = "Name of the transient user-upload bucket (PRD §7). Defaults to a project-derived name."
+  description = "Name of the transient user-upload bucket. Defaults to a project-derived name."
   type        = string
   default     = ""
 }
 
 variable "brand_bucket_name" {
-  description = "Name of the read-only brand-assets grounding bucket (PRD §7). Defaults to a project-derived name."
+  description = "Name of the read-only brand-assets grounding bucket. Defaults to a project-derived name."
   type        = string
   default     = ""
 }
 
 variable "outputs_bucket_name" {
-  description = "Name of the generated-media outputs bucket (PRD §7). Defaults to a project-derived name."
+  description = "Name of the generated-media outputs bucket. Defaults to a project-derived name."
   type        = string
   default     = ""
 }
@@ -111,7 +112,7 @@ variable "force_destroy" {
 }
 
 variable "uploads_lifecycle_age_days" {
-  description = "Age in days after which objects in the uploads bucket are auto-deleted (transient storage, PRD §7)."
+  description = "Age in days after which objects in the uploads bucket are auto-deleted (transient storage)."
   type        = number
   default     = 30
 }
@@ -139,7 +140,7 @@ variable "subnet_cidr" {
 }
 
 variable "enable_cloud_nat" {
-  description = "Whether to provision Cloud Router + Cloud NAT for controlled outbound internet egress. Default false (no outbound internet, PRD §4.2)."
+  description = "Whether to provision Cloud Router + Cloud NAT for controlled outbound internet egress. Default false (no outbound internet)."
   type        = bool
   default     = false
 }
@@ -149,13 +150,13 @@ variable "enable_cloud_nat" {
 ##############################
 
 variable "image_model" {
-  description = "Vertex AI image model used by the Image Manipulation Agent (PRD §3)."
+  description = "Vertex AI image model used by the Image Manipulation Agent."
   type        = string
   default     = "gemini-3.1-flash-image"
 }
 
 variable "video_model" {
-  description = "Vertex AI video model used by the Video Processing Agent (PRD §3)."
+  description = "Vertex AI video model used by the Video Processing Agent."
   type        = string
   default     = "veo-3.1-generate-001"
 }

@@ -1,4 +1,4 @@
-# modules/storage — four private buckets + member-level bucket IAM (PRD §4.3, §7, §8).
+# modules/storage — four private buckets + member-level bucket IAM.
 #
 # SECURITY (non-negotiable): every bucket has
 #   uniform_bucket_level_access = true       (no per-object ACLs)
@@ -124,13 +124,19 @@ resource "google_storage_bucket_iam_member" "agent_brand" {
 }
 
 # Viewer Google Group: read-only on outputs AND uploads (the ONLY human access).
+# Skipped when no group is supplied (the group is created out-of-band and may
+# not exist yet in a fresh project).
 resource "google_storage_bucket_iam_member" "viewers_outputs" {
+  count = var.viewer_group_email != "" ? 1 : 0
+
   bucket = google_storage_bucket.outputs.name
   role   = "roles/storage.objectViewer"
   member = "group:${var.viewer_group_email}"
 }
 
 resource "google_storage_bucket_iam_member" "viewers_uploads" {
+  count = var.viewer_group_email != "" ? 1 : 0
+
   bucket = google_storage_bucket.uploads.name
   role   = "roles/storage.objectViewer"
   member = "group:${var.viewer_group_email}"

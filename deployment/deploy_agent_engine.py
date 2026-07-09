@@ -18,7 +18,7 @@ This is the deploy entrypoint invoked by Terraform's ``agent_engine`` module
 (``null_resource`` + ``local-exec``) — see ``terraform/modules/agent_engine``.
 It packages the ADK project under ``./app`` and deploys it to Vertex AI Agent
 Engine behind a **Private Service Connect (PSC) interface** so the runtime has
-**no public endpoint** (PRD §4.2, §5.3, §10).
+**no public endpoint**.
 
 Key behaviour:
 
@@ -243,7 +243,7 @@ def print_deployment_success(
     help=(
         "Service account email the agent runs AS. Sets "
         "IdentityType.SERVICE_ACCOUNT so service-to-service calls are "
-        "IAM-authenticated (PRD §4.1)."
+        "IAM-authenticated."
     ),
 )
 @click.option(
@@ -252,8 +252,8 @@ def print_deployment_success(
     help=(
         "Full PSC network attachment id "
         "(projects/<p>/regions/<r>/networkAttachments/<n>). When set, the "
-        "agent is deployed behind a PSC interface — no public endpoint "
-        "(PRD §4.2). Output of the Terraform network module."
+        "agent is deployed behind a PSC interface — no public endpoint. "
+        "Output of the Terraform network module."
     ),
 )
 @click.option(
@@ -388,8 +388,8 @@ def deploy(
     if not network_attachment:
         logging.warning(
             "No --network-attachment supplied: the agent will NOT be behind a "
-            "PSC interface and may have a public endpoint. PRD §4.2/§10 require "
-            "a private runtime — pass the network attachment id in production."
+            "PSC interface and may have a public endpoint. Production deploys "
+            "must be private — pass the network attachment id."
         )
 
     # --- Initialise the Vertex AI client -------------------------------------

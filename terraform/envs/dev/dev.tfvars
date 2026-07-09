@@ -6,13 +6,16 @@ region     = "us-central1"
 
 gemini_location = "global"
 
-viewer_group_email = "gcp-marketing-media-viewers@example.com"
+# Viewer Google Group granted read access to outputs/uploads. Created
+# out-of-band; leave empty to skip the binding (add it later when the group exists).
+viewer_group_email = ""
 
-# Principal running apply (granted serviceAccountUser on the agent SA). Optional.
+# Principal running apply (granted serviceAccountUser on the agent SA). Optional
+# but recommended — without actAs rights the agent deploy step fails.
 # deployer_principal = "user:you@example.com"
 deployer_principal = ""
 
-# No outbound internet by default (PRD §4.2).
+# No outbound internet by default.
 enable_cloud_nat = false
 
 # Dev allows tearing down non-empty buckets.

@@ -1,4 +1,4 @@
-# modules/network — minimal private networking for Agent Engine (PRD §4.2).
+# modules/network — minimal private networking for Agent Engine.
 #
 # One VPC, one regional subnet, and a PSC network attachment that is the private
 # interface target for Vertex AI Agent Engine (no public endpoint). Cloud NAT is

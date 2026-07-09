@@ -4,7 +4,7 @@ variable "project_id" {
 }
 
 variable "services" {
-  description = "List of Google API service names to enable (PRD §6)."
+  description = "List of Google API service names to enable."
   type        = list(string)
   default = [
     "aiplatform.googleapis.com",

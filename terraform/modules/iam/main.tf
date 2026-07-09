@@ -1,9 +1,9 @@
-# modules/iam — service accounts + project-level role bindings + actAs (PRD §8).
+# modules/iam — service accounts + project-level role bindings + actAs.
 #
 # Least privilege:
 #   - Agent SA gets only roles/aiplatform.user at the project level. Bucket access
 #     is granted per-bucket in the storage module (objectUser / objectViewer).
-#   - The optional deploy SA gets the provisioning roles from PRD §8.
+#   - The optional deploy SA gets the provisioning roles listed below.
 #   - No public principals (allUsers / allAuthenticatedUsers) anywhere.
 
 # ---- Agent runtime service account ----
@@ -74,17 +74,19 @@ resource "google_project_service_identity" "aiplatform" {
 
 locals {
   # AI Platform Service Agent + Reasoning Engine (Agent Engine) Service Agent.
-  vertex_ai_service_agents = [
-    "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform.iam.gserviceaccount.com",
-    "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
-  ]
+  # Keyed statically: the project number is unknown at plan time (the module's
+  # depends_on defers the data source), and for_each keys must be known.
+  vertex_ai_service_agents = {
+    aiplatform    = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
+    aiplatform_re = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com"
+  }
 }
 
 # roles/compute.networkAdmin per the PSC-interface setup docs. Narrow to a
 # custom role with compute.networkAttachments.get/update if project policy
 # forbids the predefined role.
 resource "google_project_iam_member" "vertex_agents_network_admin" {
-  for_each = toset(local.vertex_ai_service_agents)
+  for_each = local.vertex_ai_service_agents
 
   project = var.project_id
   role    = "roles/compute.networkAdmin"

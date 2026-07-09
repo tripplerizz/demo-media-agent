@@ -8,7 +8,7 @@
 project_id = "my-marketing-media-project" # target GCP project ID (new, empty project)
 region     = "us-central1"                 # primary region for subnet + buckets + Agent Engine
 
-# Vertex AI Gemini image/video models run in the "global" endpoint (PRD §3).
+# Vertex AI Gemini image/video models are served from the "global" endpoint.
 gemini_location = "global"
 
 # Region for Agent Engine. Empty => defaults to var.region.
@@ -27,7 +27,7 @@ viewer_group_email = "gcp-marketing-media-viewers@example.com"
 # Agent runtime service account account-id (before the @).
 agent_sa_id = "my-agent-sa"
 
-# Optional dedicated Terraform/CI deploy SA (PRD §8). Default: not created.
+# Optional dedicated Terraform/CI deploy SA. Default: not created.
 create_deploy_sa = false
 deploy_sa_id     = "tf-deployer"
 

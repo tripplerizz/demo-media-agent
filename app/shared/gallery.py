@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Self-contained HTML result gallery for image aspect-ratio variants (PRD §7.4).
+"""Self-contained HTML result gallery for image aspect-ratio variants.
 
 Renders a single ``.html`` document with ALL CSS + JavaScript inlined — no
 external fonts, CSS frameworks, or CDN dependencies — because separate assets do

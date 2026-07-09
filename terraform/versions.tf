@@ -6,7 +6,7 @@
 #
 # The GCS backend is declared PARTIAL — bucket/prefix are supplied at init time:
 #   terraform init -backend-config=envs/dev/backend.tfvars
-# This keeps environment-specific state location out of code (PRD §5.1).
+# This keeps environment-specific state location out of code.
 
 terraform {
   required_version = ">= 1.5"

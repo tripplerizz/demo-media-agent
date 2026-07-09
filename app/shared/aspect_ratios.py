@@ -16,7 +16,7 @@
 
 The supported aspect-ratio set is NOT hardcoded; it is parsed from the
 ``types.ImageConfig.aspect_ratio`` field description so coverage stays in sync as
-the SDK evolves (PRD §3). A static fallback is used if parsing yields nothing.
+the SDK evolves. A static fallback is used if parsing yields nothing.
 """
 
 from __future__ import annotations

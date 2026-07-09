@@ -142,7 +142,7 @@ def signed_url_v4(
     """Mint a short-lived V4 signed URL for a private object.
 
     Useful for sharing with principals outside the viewer group or for no-sign-in
-    downloads (PRD §7.4 optional external sharing).
+    downloads (optional external sharing).
 
     Args:
         bucket: Bucket name.

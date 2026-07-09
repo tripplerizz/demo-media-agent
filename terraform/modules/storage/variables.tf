@@ -52,8 +52,9 @@ variable "agent_sa_member" {
 }
 
 variable "viewer_group_email" {
-  description = "Viewer Google Group email (bound as group:<email> for objectViewer)."
+  description = "Viewer Google Group email (bound as group:<email> for objectViewer). Empty => bindings skipped."
   type        = string
+  default     = ""
 }
 
 variable "labels" {

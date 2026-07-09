@@ -1,16 +1,84 @@
 # Marketing Media Agentic System
 
 A multi-agent system on Google Cloud that processes, edits, and generates
-marketing media from user prompts + uploaded media + brand guidelines, served
-through the **Gemini Enterprise** conversational UI. Built on Google **ADK**,
-deployed to Vertex AI **Agent Engine** behind a **Private Service Connect (PSC)
-interface** (no public endpoint). All infrastructure is **Terraform** — no
-click-ops. See [`prd.md`](./prd.md) for the authoritative specification.
+marketing media (images, videos, brand-corrected assets) from natural-language
+prompts, uploaded files, and brand guidelines — served to end users through the
+**Gemini Enterprise** conversational UI.
 
-> **Secure by default.** Every service is IAM-authenticated (no API keys, no
-> `allUsers`/`allAuthenticatedUsers`). All GCS buckets are private (UBLA on,
-> public access prevention `enforced`). The Agent Engine runtime is off the
-> public internet (PSC interface). See PRD §4, §8.
+Built with the Google **Agent Development Kit (ADK)** and deployed to **Vertex
+AI Agent Engine** behind a **Private Service Connect (PSC) interface**, so the
+runtime has no public endpoint. All infrastructure is provisioned with
+**Terraform** — a single `terraform apply` takes an empty GCP project to a
+running, privately-deployed agent.
+
+> **Secure by default.** Every service call is IAM-authenticated (no API keys,
+> no `allUsers`/`allAuthenticatedUsers` anywhere). All GCS buckets are private
+> (uniform bucket-level access on, public access prevention `enforced`). The
+> Agent Engine runtime is off the public internet (PSC interface), and the
+> agent runs as a dedicated least-privilege service account.
+
+---
+
+## Architecture
+
+```
+                        ┌────────────────────────────┐
+  End user ───chat────▶ │  Gemini Enterprise app UI  │
+  (prompt + uploads)    └────────────┬───────────────┘
+                                     │ IAM-authenticated invoke
+                                     ▼
+              ┌─────────────────────────────────────────────┐
+              │  Vertex AI Agent Engine  (private: PSC       │
+              │  interface, runs AS the agent SA)            │
+              │                                              │
+              │   Orchestrator (ADK root agent)              │
+              │    ├── Image Manipulation Agent              │
+              │    │     └─ aspect-ratio variants + HTML     │
+              │    │        gallery (gemini image model,     │
+              │    │        global endpoint)                 │
+              │    ├── Video Processing Agent                │
+              │    │     └─ collaborative prompt → image-to- │
+              │    │        video (Veo, global endpoint)     │
+              │    └── Color Correction Agent                │
+              │          └─ brand-color grading (grounded    │
+              │             on brand-assets bucket)          │
+              └───────────────┬──────────────────────────────┘
+                              │ agent SA (objectUser / objectViewer)
+                              ▼
+   ┌──────────────┐  ┌───────────────┐  ┌──────────────┐  ┌──────────────┐
+   │ uploads      │  │ brand-assets  │  │ outputs      │  │ staging      │
+   │ (transient,  │  │ (read-only    │  │ (results +   │  │ (deploy      │
+   │  30-day TTL) │  │  grounding)   │  │  galleries)  │  │  artifacts)  │
+   └──────────────┘  └───────────────┘  └──────┬───────┘  └──────────────┘
+                                               │ objectViewer (optional)
+                                               ▼
+                                     Viewer Google Group
+                              (authenticated storage.cloud.google.com links)
+```
+
+**Request flow.** A user chats with the registered agent in Gemini Enterprise.
+The orchestrator identifies the user, captures any uploaded files into the
+uploads bucket (preserving the original filename stem), and routes the request
+to one of three worker agents. Workers call the Gemini image model or Veo on
+the Vertex AI **`global`** endpoint and write results to the outputs bucket
+under `{username}/{date}/` with descriptive filenames. Image results include a
+self-contained HTML gallery; all links returned in chat are authenticated
+`https://storage.cloud.google.com/...` URLs — they load only for members of
+the (optional) viewer group and return 403 for anyone else.
+
+**Infrastructure (Terraform modules, applied in dependency order):**
+
+```
+apis  ─▶  network  ─▶  iam  ─▶  storage  ─▶  agent_engine
+```
+
+| Module | What it creates |
+|---|---|
+| `apis` | Enables `aiplatform`, `storage`, `compute`, `discoveryengine`, `iamcredentials`, `serviceusage`, `cloudresourcemanager` |
+| `network` | One VPC + regional subnet (Private Google Access on) + a PSC **network attachment** — the private interface target for Agent Engine. Cloud NAT only if `enable_cloud_nat = true` |
+| `iam` | The agent runtime SA (`roles/aiplatform.user` only), optional CI deploy SA, `actAs` for the deployer, and `roles/compute.networkAdmin` for the Google-managed Vertex AI service agents (required so a private deploy can update the PSC attachment allowlist; emails derived from the project number, agents force-provisioned via `google_project_service_identity`) |
+| `storage` | Four private buckets (uploads / brand-assets / outputs / staging) with member-level IAM only |
+| `agent_engine` | `null_resource` + `local-exec` wrapper that runs `deployment/deploy_agent_engine.py` (there is no GA-native Terraform resource for Agent Engine), keyed on a source hash of `app/` so only code changes trigger a redeploy |
 
 ---
 
@@ -25,12 +93,12 @@ media-agent/
     sub_agents/                #   image / video / color agents
     tools/                     #   image / video / color tools
   deployment/
-    deploy_agent_engine.py     # PRIVATE Agent Engine deploy wrapper (this doc's "deploy" step)
+    deploy_agent_engine.py     # private Agent Engine deploy wrapper (the "deploy" step)
     requirements.txt           # runtime deps installed INTO the Agent Engine container
-  terraform/                   # complete apply-able IaC tree (see PRD §5.2)
+  terraform/                   # complete apply-able IaC tree
     versions.tf providers.tf variables.tf main.tf outputs.tf terraform.tfvars.example
     bootstrap/                 #   one-time remote-state bucket (local backend)
-    modules/                   #   apis, network, storage, iam, agent_engine
+    modules/                   #   apis, network, iam, storage, agent_engine
     envs/dev/  envs/prod/      #   per-env *.tfvars + backend.tfvars
   pyproject.toml  uv.lock      # ADK project deps (dev/eval/lint tooling lives here)
   deployment_metadata.json     # WRITTEN BY the deploy step: holds the deployed resource id
@@ -38,48 +106,53 @@ media-agent/
 
 ---
 
-## Prerequisites
+## What you need to deploy
 
-| Tool | Why | Notes |
-|------|-----|-------|
-| **Terraform** `>= 1.5` | Provision all infra + trigger the agent deploy | `terraform version` |
-| **gcloud** (authenticated) | ADC for Terraform + the deploy SDK | `gcloud auth application-default login` |
-| **Python** `>=3.11,<3.14` + **uv** (or pip) | Run the deploy wrapper / install ADK deps | the deploy provisioner runs on the apply host |
-| **agents-cli** (`acli`) | Register the deployed agent into Gemini Enterprise | `agents-cli --version` |
+**A GCP project** with billing enabled — a brand-new empty project works; the
+apply enables every API it needs. The principal running `terraform apply`
+needs broad rights on that project (project Owner, or Editor plus the ability
+to grant IAM roles and enable services).
+
+**Tools on the apply host:**
+
+| Tool | Why |
+|------|-----|
+| **Terraform** `>= 1.5` | Provisions all infra and triggers the agent deploy |
+| **gcloud** (authenticated) | Application Default Credentials for Terraform + the deploy SDK |
+| **Python** `>= 3.11, < 3.14` + **uv** (or pip) | The Terraform deploy step shells out to `python3 deployment/deploy_agent_engine.py` on this host |
+| **agents-cli** (`acli`) | Registers the deployed agent into Gemini Enterprise (step 4 only) |
 
 Before you start:
 
-1. **Authenticate** so both Terraform and the deploy wrapper can use Application
-   Default Credentials:
+1. **Authenticate and point ADC at the target project** (the quota-project step
+   matters — stale ADC from another project causes confusing 403s):
    ```bash
    gcloud auth login
    gcloud auth application-default login
    gcloud config set project <PROJECT_ID>
+   gcloud auth application-default set-quota-project <PROJECT_ID>
    ```
-2. **Install the ADK project deps on the apply host.** The Terraform
-   `agent_engine` module shells out to
-   `python3 deployment/deploy_agent_engine.py`, which imports the agent
-   (`app.agent_runtime_app:agent_runtime`) to generate its Agent Engine method
-   schemas — so the project's dependencies must be importable where you run
-   `terraform apply`:
+2. **Install the project deps on the apply host.** The deploy wrapper imports
+   the agent (`app.agent_runtime_app:agent_runtime`) to generate its method
+   schemas, so the dependencies must be importable where you run `terraform
+   apply`:
    ```bash
-   uv sync          # or: pip install -e . && pip install click
+   uv sync          # or: pip install -e .
    ```
-   (`click` + the `vertexai` deploy SDK come from
-   `google-cloud-aiplatform[agent-engines]`, already in `pyproject.toml`.)
-3. **Viewer Google Group** — the human-read group
-   (e.g. `gcp-marketing-media-viewers@<domain>`) exists (created out-of-band per
-   PRD §11). Its address is the `viewer_group_email` tfvar.
-4. **Gemini Enterprise app** — a target GE app exists (Console → Gemini
-   Enterprise → Apps). You'll need its full resource name for the register step.
+3. **Optional — viewer Google Group.** Humans read generated media only through
+   a Google Group bound as `objectViewer` on the outputs/uploads buckets. Set
+   its address as the `viewer_group_email` tfvar; leave it `""` to skip the
+   binding (you can add it later).
+4. **Optional — Gemini Enterprise app.** Needed only for step 4 (registration).
+   You'll need the app's full resource name from the console.
 
 ---
 
 ## 1. Bootstrap the remote-state bucket
 
-Terraform state lives in a versioned GCS bucket (PRD §5.1). The
-`terraform/bootstrap/` config creates it using a **local** backend (run once),
-after which the main tree uses it as its remote `gcs` backend.
+Terraform state lives in a versioned GCS bucket. `terraform/bootstrap/`
+creates it using a **local** backend (run once), after which the main tree
+uses it as its remote `gcs` backend:
 
 ```bash
 cd terraform/bootstrap
@@ -90,82 +163,31 @@ terraform apply \
   -var location=<REGION>
 ```
 
-This produces a bucket with versioning + UBLA + public access prevention
-`enforced`. Record its name — it's the `bucket` value in the backend config
-below. (See `terraform/bootstrap/README.md` for the run-once-then-migrate note.)
+Record the bucket name — it's the `bucket` value in the backend config below.
 
----
+## 2. Provision everything (`init` → `plan` → `apply`)
 
-## 2. Provision infrastructure (`init` -> `plan` -> `apply`)
-
-From `terraform/`, initialise with the **partial backend config** for your
-environment (the `gcs` backend block in `versions.tf` is intentionally empty so
-`bucket`/`prefix` come from `envs/<env>/backend.tfvars`):
+Edit `terraform/envs/dev/backend.tfvars` (state bucket name) and
+`terraform/envs/dev/dev.tfvars` — at minimum `project_id` and `region`; set
+`deployer_principal` to the user/SA running apply (it's granted
+`roles/iam.serviceAccountUser` on the agent SA so the deploy can run the agent
+AS that SA), and `viewer_group_email` if the group exists. Then:
 
 ```bash
 cd terraform
 terraform init -backend-config=envs/dev/backend.tfvars
-```
-
-Edit `envs/dev/dev.tfvars` to set at least `project_id`, `region`,
-`viewer_group_email`, and `deployer_principal` (the user/SA running apply — it
-gets `roles/iam.serviceAccountUser` on the agent SA so the deploy provisioner
-can deploy AS the agent SA). Then:
-
-```bash
 terraform plan  -var-file=envs/dev/dev.tfvars
 terraform apply -var-file=envs/dev/dev.tfvars
 ```
 
-**Module ordering** (wired via `depends_on` + output references in `main.tf`,
-PRD §9):
+One apply creates ~25 resources (APIs, VPC + PSC attachment, IAM, buckets) and
+then deploys the agent — the Agent Engine step alone takes 5–10 minutes.
 
-```
-apis  ->  network (VPC, subnet, PSC network attachment)
-      ->  iam     (agent SA + roles + actAs for the deployer)
-      ->  storage (4 private buckets + member-level bucket IAM)
-      ->  agent_engine (deploy wrapper — see step 3)
-```
+## 3. How the agent deploy works (and redeploys)
 
-What apply creates:
-
-- **apis** — enables `aiplatform`, `storage`, `discoveryengine`, `serviceusage`,
-  `iamcredentials`, `compute`, `cloudresourcemanager` (PRD §6).
-- **network** — one VPC, one regional subnet (`private_ip_google_access = true`),
-  and a `google_compute_network_attachment` (`ACCEPT_AUTOMATIC`) — the **PSC
-  interface target** that keeps Agent Engine off the public internet (PRD §4.2).
-  Cloud NAT only if `enable_cloud_nat = true`.
-- **storage** — `marketing-media-uploads`, `marketing-brand-assets`,
-  `marketing-media-outputs`, and an `agent-engine-staging` bucket. Every bucket:
-  `uniform_bucket_level_access = true`, `public_access_prevention = "enforced"`.
-  Bucket IAM (member-level): agent SA gets `roles/storage.objectUser` on
-  uploads/outputs/staging and `roles/storage.objectViewer` on brand; the viewer
-  group gets `roles/storage.objectViewer` on outputs + uploads (PRD §4.3, §8).
-- **iam** — the agent service account (`my-agent-sa`) with
-  `roles/aiplatform.user`; optional deploy SA when `create_deploy_sa = true`.
-
----
-
-## 3. Build & deploy the agent (keyed on `app/` source hash)
-
-The `agent_engine` module wraps the SDK/ADK deploy in a `null_resource` +
-`local-exec` provisioner — there is no GA-native Terraform resource for Agent
-Engine (PRD §5.3). The provisioner is **keyed on a hash of the `app/` package**:
-
-```hcl
-# terraform/modules/agent_engine/main.tf
-locals {
-  source_hash = sha1(join("", [
-    for f in fileset("${var.agent_source_dir}/app", "**") :
-    filesha1("${var.agent_source_dir}/app/${f}")
-  ]))
-}
-# null_resource.deploy triggers = { source_hash, display_name, network_attachment, sa }
-```
-
-So an unrelated `apply` does **not** redeploy the agent; editing anything under
-`app/` changes the hash and **triggers a redeploy** on the next `apply`. The
-provisioner runs (from the repo root) exactly:
+The `agent_engine` module's provisioner is keyed on a **hash of the `app/`
+package**: unrelated applies don't redeploy the agent; any edit under `app/`
+triggers a redeploy on the next apply. It runs, from the repo root:
 
 ```bash
 python3 deployment/deploy_agent_engine.py \
@@ -175,45 +197,23 @@ python3 deployment/deploy_agent_engine.py \
   --network-attachment 'projects/<P>/regions/<R>/networkAttachments/<N>' \
   --staging-bucket <PROJECT_ID>-agent-engine-staging \
   --requirements-file deployment/requirements.txt \
-  --env-vars 'GOOGLE_CLOUD_PROJECT=...,GOOGLE_CLOUD_LOCATION=global,MEDIA_UPLOADS_BUCKET=...,MEDIA_BRAND_BUCKET=...,MEDIA_OUTPUTS_BUCKET=...,IMAGE_MODEL=gemini-3.1-flash-image,VIDEO_MODEL=veo-3.1-generate-001'
+  --env-vars 'GEMINI_LOCATION=global,MEDIA_UPLOADS_BUCKET=...,MEDIA_BRAND_BUCKET=...,MEDIA_OUTPUTS_BUCKET=...,IMAGE_MODEL=gemini-3.1-flash-image,VIDEO_MODEL=veo-3.1-generate-001'
 ```
 
-`deploy_agent_engine.py` (the deploy wrapper):
+The wrapper packages `./app`, sets `identity_type=SERVICE_ACCOUNT` and
+`psc_interface_config` (this is what makes the runtime private), then
+**updates-if-exists by display name** or creates. It writes the deployed
+resource id to **`deployment_metadata.json`**, consumed by the register step.
+You can also run it standalone with the same flags to redeploy without a full
+apply.
 
-1. Imports `app.agent_runtime_app:agent_runtime` and generates `class_methods`
-   from its `register_operations()` via `vertexai._genai._agent_engines_utils`.
-2. Builds an `AgentEngineConfig` with `source_packages=["./app"]`,
-   `entrypoint_module="app.agent_runtime_app"`,
-   `entrypoint_object="agent_runtime"`, `agent_framework="google-adk"`,
-   `service_account=<sa>`, `identity_type=IdentityType.SERVICE_ACCOUNT`,
-   `psc_interface_config=PscInterfaceConfig(network_attachment=<na>)` (when
-   provided — this is what makes the runtime private), `staging_bucket`,
-   `requirements_file`, parsed `env_vars`, `min_instances=1`, `max_instances=10`.
-3. **Update-if-exists by display name**, else create
-   (`vertexai.Client(project, location).agent_engines.update/create`).
-4. Writes **`deployment_metadata.json`** with the deployed resource id
-   (`remote_agent_engine_id`) — consumed by the register step below.
+> **Model location.** The image/video models are served from the Vertex AI
+> `global` endpoint. The location is passed as the `GEMINI_LOCATION` runtime
+> env var — **not** `GOOGLE_CLOUD_LOCATION`, which Agent Engine reserves and
+> overwrites with the deploy region. The runtime also defaults to `global` if
+> the var is absent.
 
-You can also run it standalone (e.g. to redeploy without a full `apply`) using
-the same flags shown above.
-
-> **Apply host requirement:** the deploy provisioner needs the ADK project deps
-> installed (`uv sync` / pip) and ADC available on the host running
-> `terraform apply` — see Prerequisites.
-
----
-
-## 4. Register the deployed agent into Gemini Enterprise
-
-The deploy step wrote the resource id to `deployment_metadata.json`:
-
-```json
-{ "remote_agent_engine_id": "projects/<NUM>/locations/<REGION>/reasoningEngines/<ID>", ... }
-```
-
-Register it into your Gemini Enterprise app with **`agents-cli publish
-gemini-enterprise`** (ADK registration mode — the default). Pass the resource id
-from `deployment_metadata.json` explicitly:
+## 4. Register the agent into Gemini Enterprise
 
 ```bash
 agents-cli publish gemini-enterprise \
@@ -225,79 +225,52 @@ agents-cli publish gemini-enterprise \
 ```
 
 Notes:
-- If `deployment_metadata.json` is present in the working directory, the CLI can
-  auto-detect the runtime id and registration type; passing
-  `--agent-runtime-id` explicitly (as above) removes ambiguity in CI/CD.
-- **Heads-up — two metadata schemas.** The deploy wrapper here
-  (`deployment/deploy_agent_engine.py`) writes the key **`remote_agent_engine_id`**
-  with `"deployment_target": "agent_engine"` (the key the explicit command above
-  reads). If you instead deploy via **`agents-cli`**, it writes its own schema —
-  **`remote_agent_runtime_id`** with `"deployment_target": "agent_runtime"` (plus
-  `is_a2a` / `deployment_timestamp`) — and auto-detects from that. Same resource,
-  different key name: if you hand-read the file, match the key to whichever tool
-  wrote it (the `json.load(...)["remote_agent_engine_id"]` one-liner above assumes
-  the wrapper). A file with `remote_agent_runtime_id` came from `agents-cli`, not
-  this wrapper.
+- With `deployment_metadata.json` in the working directory the CLI can
+  auto-detect the runtime id; passing it explicitly removes ambiguity in CI.
+- **Two metadata schemas exist.** This repo's wrapper writes
+  `remote_agent_engine_id` (`"deployment_target": "agent_engine"`). If you
+  deploy via `agents-cli` instead, it writes `remote_agent_runtime_id`
+  (`"deployment_target": "agent_runtime"`). Same resource, different key —
+  match the key to whichever tool wrote the file.
 - Re-running updates the existing registration (not an error).
 - HTTP 403 → ensure your account has Discovery Engine Editor on the GE project.
 
----
+## 5. Smoke test
 
-## 5. Smoke test (through the Gemini Enterprise UI)
-
-End-to-end, authenticated round-trip per PRD §9.5 / §10:
-
-1. Open the Gemini Enterprise app and start a chat with the registered
-   **Marketing Media Orchestrator**.
-2. **Upload an image** and ask for a transform, e.g.
-   *"Resize this into every aspect ratio for our summer promo."* The
-   orchestrator routes to the **Image Manipulation Agent**.
-3. **Confirm the artifacts landed privately** under the
-   `{username}/{date}/` convention. For user `jane.doe@corp.com` on
-   2026-06-22:
+1. Open the Gemini Enterprise app and chat with the registered orchestrator.
+2. Upload an image and ask e.g. *"Resize this into every aspect ratio for our
+   summer promo."* — routed to the Image Manipulation Agent.
+3. Confirm artifacts landed privately under `{username}/{date}/`:
    ```bash
-   gcloud storage ls gs://<PROJECT_ID>-marketing-media-outputs/jane.doe/2026-06-22/
+   gcloud storage ls gs://<PROJECT_ID>-marketing-media-outputs/<username>/<YYYY-MM-DD>/
    # expect: <slug>_<source>_<ts>.png variants  +  gallery_<slug>_<ts>.html
    ```
-   The original upload is preserved in the uploads bucket with its filename stem:
-   ```bash
-   gcloud storage ls gs://<PROJECT_ID>-marketing-media-uploads/jane.doe/2026-06-22/
-   ```
-4. **Open the gallery link** from the chat reply ("View all aspect ratios").
-   It's an authenticated `https://storage.cloud.google.com/...` URL — it loads
-   for viewer-group members using their Google sign-in, and returns 403 for
-   anyone outside the group / agent SA (proving privacy). The page shows the
-   original + every variant, each with a **Copy link** button.
-5. (Optional) Test the **Video Processing Agent**: upload a starting image and
-   ask for a video — it collaboratively crafts the prompt, then produces an
-   `.mp4` under the same `{username}/{date}/` path, returned as an authenticated
-   link. And the **Color Correction Agent**: ask to apply brand colors.
+4. Open the gallery link from the chat reply — it loads for viewer-group
+   members via their Google sign-in and returns 403 for anyone else.
+5. Optionally exercise the Video agent (image → collaboratively crafted prompt
+   → `.mp4`) and the Color Correction agent (apply brand colors).
 
 ---
 
-## PRD §10 acceptance criteria -> where satisfied
+## Security posture
 
-| Acceptance criterion (PRD §10) | Satisfied by |
-|---|---|
-| No bucket allows public access — UBLA on, public access prevention `enforced`; no `allUsers`/`allAuthenticatedUsers` anywhere | `terraform/modules/storage` (`uniform_bucket_level_access = true`, `public_access_prevention = "enforced"` on all 4 buckets); only `serviceAccount:`/`group:` members in `modules/storage` + `modules/iam` |
-| Human object access only via the viewer Google Group | `terraform/modules/storage` — `group:${viewer_group_email}` gets `roles/storage.objectViewer` on outputs + uploads (the only human read binding) |
-| Agent Engine has **no public endpoint** — PSC interface only | `terraform/modules/network` creates `google_compute_network_attachment`; `deployment/deploy_agent_engine.py` sets `psc_interface_config=PscInterfaceConfig(network_attachment=...)` on the `AgentEngineConfig` |
-| All invocations IAM-authenticated; no API keys | Agent runs AS the agent SA (`identity_type=IdentityType.SERVICE_ACCOUNT`, `--service-account`) in the deploy wrapper; GE invokes via IAM; `app/shared/config.py` uses `vertexai=True` ADC (no keys) |
-| `terraform plan`/`apply` provisions all infra + deploys the agent reproducibly | `terraform/` tree (apis -> network -> storage -> iam -> agent_engine); `modules/agent_engine` local-exec runs `deployment/deploy_agent_engine.py` |
-| Artifacts land at `gs://<bucket>/<username>/<date>/...` with descriptive names; uploads preserve the original stem | `app/shared/identity.py` (`sanitize_username`), `app/shared/naming.py` (`object_path`, `artifact_filename`), `app/agent.py` upload callback (captures original filename stem to uploads bucket), worker tools in `app/tools/` |
-| Image agent resizes/fills into **every aspect ratio supported by the SDK** using `gemini-3.1-flash-image` in `global` | `app/shared/aspect_ratios.py` (`supported_aspect_ratios()` reads `types.ImageConfig` field metadata — not hardcoded); `app/tools/image_tools.py` (`generate_aspect_ratio_variants`) |
-| Image agent uploads a **self-contained HTML gallery** (white, minimal, original + variants, per-image copy-link, `Content-Type: text/html`), links it in chat; stays private | `app/shared/gallery.py` (`build_gallery_html`, inlined CSS/JS, copy-link buttons); `app/tools/image_tools.py` uploads with `text/html; charset=utf-8`; privacy via `modules/storage` |
-| Video agent **helps craft a prompt** then image+prompt -> video via `veo-3.1-generate-001` in `global`; stored under convention, authenticated link | `app/sub_agents/video_agent.py` (collaborative prompt-crafting instruction); `app/tools/video_tools.py` (`generate_video_from_image`) |
-
----
+- **No public storage:** all buckets have UBLA on and public access prevention
+  `enforced`; IAM members are only `serviceAccount:` and (optionally) `group:`.
+- **No public endpoint:** the runtime sits behind a PSC interface (network
+  attachment created by the `network` module); no Cloud NAT unless opted in.
+- **No API keys:** the agent authenticates as its own service account
+  (`identity_type=SERVICE_ACCOUNT`); Gemini Enterprise invokes it via IAM;
+  humans read outputs only through the viewer group binding.
+- **Least privilege:** the agent SA holds `roles/aiplatform.user` plus
+  per-bucket object roles — nothing project-wide beyond that.
 
 ## Environments & cleanup
 
 - **dev** vs **prod** differ only in `envs/<env>/*.tfvars` (project, labels,
-  `force_destroy`) and `backend.tfvars` (state `prefix`). Switch with
+  `force_destroy`) and `backend.tfvars` (state prefix). Switch with
   `terraform init -reconfigure -backend-config=envs/prod/backend.tfvars` and
   `-var-file=envs/prod/prod.tfvars`.
 - **Teardown:** `terraform destroy -var-file=envs/dev/dev.tfvars`. The Agent
-  Engine instance is created by the deploy wrapper (outside Terraform state) — if
-  it isn't removed by destroy, delete it via the Vertex AI console / SDK and
+  Engine instance is created by the deploy wrapper (outside Terraform state) —
+  if destroy doesn't remove it, delete it in the Vertex AI console / SDK and
   remove its Gemini Enterprise registration.

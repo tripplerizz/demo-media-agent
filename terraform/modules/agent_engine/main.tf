@@ -1,4 +1,4 @@
-# modules/agent_engine — deploy wrapper for Vertex AI Agent Engine (PRD §5.3).
+# modules/agent_engine — deploy wrapper for Vertex AI Agent Engine.
 #
 # There is NO reliably-GA native Terraform resource for Vertex AI Agent Engine /
 # Reasoning Engine, so we wrap the ADK/Vertex SDK deploy in a null_resource +
@@ -6,7 +6,7 @@
 # package so unrelated `apply`s don't redeploy the agent.
 #
 # The agent is deployed with a PRIVATE PSC interface via --network-attachment, so
-# the runtime has no public endpoint (PRD §4.2).
+# the runtime has no public endpoint.
 #
 # NOTE: the deploy provisioner requires the ADK project dependencies installed
 # (uv/pip) and authenticated gcloud/ADC on the apply host. The deploy script

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Artifact naming and GCS path/URI construction per PRD §7 conventions."""
+"""Artifact naming and GCS path/URI construction ({username}/{date} paths, descriptive filenames)."""
 
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ def artifact_filename(
     ext: str = "png",
     timestamp: str | None = None,
 ) -> str:
-    """Build a descriptive artifact filename per PRD §7.2.
+    """Build a descriptive artifact filename.
 
     Pattern: ``<slug>[_<source>]_<timestamp>.<ext>``. Every segment is
     sanitized and lowercased.

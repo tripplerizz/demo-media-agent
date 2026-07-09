@@ -1,6 +1,6 @@
 # main.tf — module wiring for the Marketing Media Agentic System.
 #
-# Dependency order (PRD §9):
+# Dependency order:
 #   apis -> network -> iam -> storage -> agent_engine
 #
 # Project-derived defaults are resolved here so callers may leave the *_name /

@@ -2,7 +2,7 @@
 #
 # No credentials are hardcoded: authentication is supplied by the environment
 # (Application Default Credentials / a CI deploy service account). project and
-# region come exclusively from variables (PRD §5.1 — no hardcoded values).
+# region come exclusively from variables (no hardcoded values).
 
 provider "google" {
   project = var.project_id

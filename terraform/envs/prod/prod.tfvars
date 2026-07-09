@@ -12,7 +12,7 @@ viewer_group_email = "gcp-marketing-media-viewers@example.com"
 # deployer_principal = "serviceAccount:tf-deployer@REPLACE-WITH-PROD-PROJECT-ID.iam.gserviceaccount.com"
 deployer_principal = ""
 
-# No outbound internet by default (PRD §4.2).
+# No outbound internet by default.
 enable_cloud_nat = false
 
 # Prod protects buckets from accidental deletion.
