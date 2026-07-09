@@ -44,7 +44,7 @@ Run directly::
         --network-attachment projects/my-proj/regions/us-central1/networkAttachments/agent-psc \\
         --staging-bucket my-proj-agent-engine-staging \\
         --requirements-file deployment/requirements.txt \\
-        --env-vars 'GOOGLE_CLOUD_PROJECT=my-proj,GOOGLE_CLOUD_LOCATION=global,...'
+        --env-vars 'GEMINI_LOCATION=global,MEDIA_OUTPUTS_BUCKET=...,...'
 """
 
 from __future__ import annotations
@@ -56,8 +56,15 @@ import inspect
 import json
 import logging
 import os
+import sys
 import warnings
 from typing import Any
+
+# Terraform's local-exec runs this as `python3 deployment/deploy_agent_engine.py`
+# from the project root, so sys.path[0] is deployment/ — not the root — and the
+# dynamic import of the local `app` package fails with ModuleNotFoundError.
+# Prepend the working directory so `app` resolves regardless of invocation dir.
+sys.path.insert(0, os.getcwd())
 
 import click
 import google.auth

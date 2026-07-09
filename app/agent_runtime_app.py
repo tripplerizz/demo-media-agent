@@ -27,15 +27,13 @@ from vertexai.agent_engines.templates.adk import AdkApp
 load_dotenv()
 
 # Agent Engine reserves GOOGLE_CLOUD_LOCATION and injects the *deploy region*
-# (e.g. us-central1). Our Gemini/Veo calls must target the location chosen at
-# deploy time, passed under the non-reserved GEMINI_LOCATION var (typically
-# "global"). Re-point GOOGLE_CLOUD_LOCATION at it BEFORE importing app.agent so
-# the frozen settings.location picks up the intended value.
-gemini_location = os.environ.get("GEMINI_LOCATION") or os.environ.get(
-    "GOOGLE_CLOUD_LOCATION"
-)
-if gemini_location:
-    os.environ["GOOGLE_CLOUD_LOCATION"] = gemini_location
+# (e.g. us-central1). The image/video models only run on the "global" endpoint,
+# so falling back to the injected region would break every model call —
+# default to "global" unless the non-reserved GEMINI_LOCATION var overrides it.
+# Re-point GOOGLE_CLOUD_LOCATION BEFORE importing app.agent so the frozen
+# settings.location picks up the intended value.
+gemini_location = os.environ.get("GEMINI_LOCATION", "").strip() or "global"
+os.environ["GOOGLE_CLOUD_LOCATION"] = gemini_location
 
 from app.agent import app as adk_app  # noqa: E402
 from app.app_utils.telemetry import setup_telemetry  # noqa: E402
@@ -51,8 +49,7 @@ class AgentEngineApp(AdkApp):
         logging.basicConfig(level=logging.INFO)
         logging_client = google_cloud_logging.Client()
         self.logger = logging_client.logger(__name__)
-        if gemini_location:
-            os.environ["GOOGLE_CLOUD_LOCATION"] = gemini_location
+        os.environ["GOOGLE_CLOUD_LOCATION"] = gemini_location
 
     def register_feedback(self, feedback: dict[str, Any]) -> None:
         """Collect and log feedback."""

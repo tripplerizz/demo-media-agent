@@ -50,6 +50,49 @@ resource "google_project_iam_member" "deploy_roles" {
   member  = "serviceAccount:${google_service_account.deploy[0].email}"
 }
 
+# ---- Google-managed Vertex AI service agents (private / PSC deploys) ----
+# A private Agent Engine deploy makes Vertex AI update the subnet's PSC network
+# attachment allowlist, which requires compute.networkAttachments.get/update on
+# this project. Those calls are made by the Google-managed Vertex AI service
+# agents (service-<PROJECT_NUMBER>@gcp-sa-aiplatform[-re].iam.gserviceaccount.com),
+# which have no such permission by default in a new project. The emails are
+# derived from the project number — never hardcode them.
+
+data "google_project" "this" {
+  project_id = var.project_id
+}
+
+# Service agents don't exist until provisioned; an IAM binding on a missing
+# principal fails the apply. This triggers creation of the aiplatform service
+# agents (primary + secondary, including the Reasoning Engine agent) up front.
+resource "google_project_service_identity" "aiplatform" {
+  provider = google-beta
+
+  project = var.project_id
+  service = "aiplatform.googleapis.com"
+}
+
+locals {
+  # AI Platform Service Agent + Reasoning Engine (Agent Engine) Service Agent.
+  vertex_ai_service_agents = [
+    "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform.iam.gserviceaccount.com",
+    "serviceAccount:service-${data.google_project.this.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+  ]
+}
+
+# roles/compute.networkAdmin per the PSC-interface setup docs. Narrow to a
+# custom role with compute.networkAttachments.get/update if project policy
+# forbids the predefined role.
+resource "google_project_iam_member" "vertex_agents_network_admin" {
+  for_each = toset(local.vertex_ai_service_agents)
+
+  project = var.project_id
+  role    = "roles/compute.networkAdmin"
+  member  = each.value
+
+  depends_on = [google_project_service_identity.aiplatform]
+}
+
 # ---- actAs: let the apply principal deploy Agent Engine running AS the agent SA ----
 # Granted only when a deployer principal is supplied.
 resource "google_service_account_iam_member" "deployer_act_as_agent" {

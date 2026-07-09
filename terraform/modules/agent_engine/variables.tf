@@ -9,7 +9,7 @@ variable "location" {
 }
 
 variable "gemini_location" {
-  description = "Vertex AI location for the Gemini image/video models (\"global\"). Passed to the runtime as GOOGLE_CLOUD_LOCATION."
+  description = "Vertex AI location for the Gemini image/video models (\"global\"). Passed to the runtime as GEMINI_LOCATION — GOOGLE_CLOUD_LOCATION is reserved by Agent Engine, which injects the deploy region into it."
   type        = string
 }
 

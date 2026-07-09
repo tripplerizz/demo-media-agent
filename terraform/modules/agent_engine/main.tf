@@ -29,6 +29,7 @@ resource "null_resource" "deploy" {
     network_attachment = var.network_attachment
     sa                 = var.agent_sa_email
     location           = var.location
+    gemini_location    = var.gemini_location
   }
 
   provisioner "local-exec" {
@@ -42,7 +43,7 @@ resource "null_resource" "deploy" {
         --network-attachment '${var.network_attachment}' \
         --staging-bucket ${var.staging_bucket} \
         --requirements-file deployment/requirements.txt \
-        --env-vars 'GOOGLE_CLOUD_PROJECT=${var.project_id},GOOGLE_CLOUD_LOCATION=${var.gemini_location},MEDIA_UPLOADS_BUCKET=${var.uploads_bucket},MEDIA_BRAND_BUCKET=${var.brand_bucket},MEDIA_OUTPUTS_BUCKET=${var.outputs_bucket},IMAGE_MODEL=${var.image_model},VIDEO_MODEL=${var.video_model}'
+        --env-vars 'GEMINI_LOCATION=${var.gemini_location},MEDIA_UPLOADS_BUCKET=${var.uploads_bucket},MEDIA_BRAND_BUCKET=${var.brand_bucket},MEDIA_OUTPUTS_BUCKET=${var.outputs_bucket},IMAGE_MODEL=${var.image_model},VIDEO_MODEL=${var.video_model}'
     EOT
   }
 }
