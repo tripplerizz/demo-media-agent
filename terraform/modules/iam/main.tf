@@ -81,6 +81,16 @@ resource "google_project_service_identity" "aiplatform" {
   service = "aiplatform.googleapis.com"
 }
 
+# The identity API reports success once provisioning is REQUESTED, but the
+# service agents can take up to a minute to become visible to the IAM backend
+# on a brand-new project. Binding immediately fails with "Service account ...
+# does not exist" — give propagation a fixed head start.
+resource "time_sleep" "aiplatform_sa_propagation" {
+  create_duration = "60s"
+
+  depends_on = [google_project_service_identity.aiplatform]
+}
+
 locals {
   # AI Platform Service Agent + Reasoning Engine (Agent Engine) Service Agent.
   # Keyed statically: the project number is unknown at plan time (the module's
@@ -101,7 +111,7 @@ resource "google_project_iam_member" "vertex_agents_network_admin" {
   role    = "roles/compute.networkAdmin"
   member  = each.value
 
-  depends_on = [google_project_service_identity.aiplatform]
+  depends_on = [time_sleep.aiplatform_sa_propagation]
 }
 
 # ---- actAs: let the apply principal deploy Agent Engine running AS the agent SA ----
