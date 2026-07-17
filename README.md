@@ -76,7 +76,7 @@ apis  ─▶  network  ─▶  iam  ─▶  storage  ─▶  agent_engine
 |---|---|
 | `apis` | Enables `aiplatform`, `storage`, `compute`, `discoveryengine`, `iamcredentials`, `serviceusage`, `cloudresourcemanager` |
 | `network` | One VPC + regional subnet (Private Google Access on) + a PSC **network attachment** — the private interface target for Agent Engine. Cloud NAT only if `enable_cloud_nat = true` |
-| `iam` | The agent runtime SA (`roles/aiplatform.user` only), optional CI deploy SA, `actAs` for the deployer, and `roles/compute.networkAdmin` for the Google-managed Vertex AI service agents (required so a private deploy can update the PSC attachment allowlist; emails derived from the project number, agents force-provisioned via `google_project_service_identity`) |
+| `iam` | The agent runtime SA (`roles/aiplatform.user` + `roles/logging.logWriter`), optional CI deploy SA, `actAs` for the deployer, and `roles/compute.networkAdmin` for the Google-managed Vertex AI service agents (required so a private deploy can update the PSC attachment allowlist; emails derived from the project number, agents force-provisioned via `google_project_service_identity`) |
 | `storage` | Four private buckets (uploads / brand-assets / outputs / staging) with member-level IAM only |
 | `agent_engine` | `null_resource` + `local-exec` wrapper that runs `deployment/deploy_agent_engine.py` (there is no GA-native Terraform resource for Agent Engine), keyed on a source hash of `app/` so only code changes trigger a redeploy |
 
@@ -119,7 +119,7 @@ to grant IAM roles and enable services).
 |------|-----|
 | **Terraform** `>= 1.5` | Provisions all infra and triggers the agent deploy |
 | **gcloud** (authenticated) | Application Default Credentials for Terraform + the deploy SDK |
-| **Python** `>= 3.11, < 3.14` + **uv** (or pip) | The Terraform deploy step shells out to `python3 deployment/deploy_agent_engine.py` on this host |
+| **Python** `>= 3.11, < 3.14` + **uv** | The Terraform deploy step shells out to `uv run python3 deployment/deploy_agent_engine.py` on this host, so `uv` must be on PATH (it runs against the locked project env — stale system-Python packages can't break the deploy) |
 | **agents-cli** (`acli`) | Registers the deployed agent into Gemini Enterprise (step 4 only) |
 
 Before you start:
@@ -134,10 +134,11 @@ Before you start:
    ```
 2. **Install the project deps on the apply host.** The deploy wrapper imports
    the agent (`app.agent_runtime_app:agent_runtime`) to generate its method
-   schemas, so the dependencies must be importable where you run `terraform
-   apply`:
+   schemas. Terraform invokes it via `uv run`, which resolves the locked
+   project environment automatically — syncing up front just makes the first
+   apply faster:
    ```bash
-   uv sync          # or: pip install -e .
+   uv sync
    ```
 3. **Optional — viewer Google Group.** Humans read generated media only through
    a Google Group bound as `objectViewer` on the outputs/uploads buckets. Set
@@ -186,18 +187,20 @@ then deploys the agent — the Agent Engine step alone takes 5–10 minutes.
 ## 3. How the agent deploy works (and redeploys)
 
 The `agent_engine` module's provisioner is keyed on a **hash of the `app/`
-package**: unrelated applies don't redeploy the agent; any edit under `app/`
-triggers a redeploy on the next apply. It runs, from the repo root:
+package, the runtime env vars, and `deployment/requirements.txt`**: unrelated
+applies don't redeploy the agent; an edit under `app/`, an env-var change, or
+a runtime dependency bump triggers a redeploy on the next apply. It runs, from
+the repo root:
 
 ```bash
-python3 deployment/deploy_agent_engine.py \
+uv run python3 deployment/deploy_agent_engine.py \
   --project <PROJECT_ID> --location <AGENT_ENGINE_REGION> \
   --display-name 'marketing-media-orchestrator' \
   --service-account <agent-sa>@<PROJECT_ID>.iam.gserviceaccount.com \
   --network-attachment 'projects/<P>/regions/<R>/networkAttachments/<N>' \
   --staging-bucket <PROJECT_ID>-agent-engine-staging \
   --requirements-file deployment/requirements.txt \
-  --env-vars 'GEMINI_LOCATION=global,MEDIA_UPLOADS_BUCKET=...,MEDIA_BRAND_BUCKET=...,MEDIA_OUTPUTS_BUCKET=...,IMAGE_MODEL=gemini-3.1-flash-image,VIDEO_MODEL=veo-3.1-generate-001'
+  --env-vars 'GEMINI_LOCATION=global,MEDIA_UPLOADS_BUCKET=...,MEDIA_BRAND_BUCKET=...,MEDIA_OUTPUTS_BUCKET=...,IMAGE_MODEL=gemini-3.1-flash-image,VIDEO_MODEL=veo-3.1-generate-001,GOOGLE_GENAI_USE_VERTEXAI=TRUE'
 ```
 
 The wrapper packages `./app`, sets `identity_type=SERVICE_ACCOUNT` and
@@ -212,6 +215,12 @@ apply.
 > env var — **not** `GOOGLE_CLOUD_LOCATION`, which Agent Engine reserves and
 > overwrites with the deploy region. The runtime also defaults to `global` if
 > the var is absent.
+>
+> **Vertex backend.** `GOOGLE_GENAI_USE_VERTEXAI=TRUE` is set on the runtime by
+> Terraform: newer `google-adk` releases otherwise default to the API-key
+> Gemini backend and fail with "No API key was provided". Export it (plus
+> `GOOGLE_CLOUD_PROJECT`) in your shell when running the agent or the
+> integration tests locally.
 
 ## 4. Register the agent into Gemini Enterprise
 
@@ -261,8 +270,9 @@ Notes:
 - **No API keys:** the agent authenticates as its own service account
   (`identity_type=SERVICE_ACCOUNT`); Gemini Enterprise invokes it via IAM;
   humans read outputs only through the viewer group binding.
-- **Least privilege:** the agent SA holds `roles/aiplatform.user` plus
-  per-bucket object roles — nothing project-wide beyond that.
+- **Least privilege:** the agent SA holds `roles/aiplatform.user`,
+  `roles/logging.logWriter`, and per-bucket object roles — nothing
+  project-wide beyond that.
 
 ## Environments & cleanup
 
