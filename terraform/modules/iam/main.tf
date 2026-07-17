@@ -1,7 +1,8 @@
 # modules/iam — service accounts + project-level role bindings + actAs.
 #
 # Least privilege:
-#   - Agent SA gets only roles/aiplatform.user at the project level. Bucket access
+#   - Agent SA gets only roles/aiplatform.user, roles/logging.logWriter, and
+#     roles/serviceusage.serviceUsageConsumer at the project level. Bucket access
 #     is granted per-bucket in the storage module (objectUser / objectViewer).
 #   - The optional deploy SA gets the provisioning roles listed below.
 #   - No public principals (allUsers / allAuthenticatedUsers) anywhere.
@@ -27,6 +28,15 @@ resource "google_project_iam_member" "agent_aiplatform_user" {
 resource "google_project_iam_member" "agent_log_writer" {
   project = var.project_id
   role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.agent.email}"
+}
+
+# Agent SA: a custom-SA Agent Engine runtime attaches this project as the quota
+# project, so its API calls (e.g. GCS artifact saves) carry X-Goog-User-Project
+# and are rejected with 403 unless the SA holds serviceusage.services.use.
+resource "google_project_iam_member" "agent_serviceusage_consumer" {
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
   member  = "serviceAccount:${google_service_account.agent.email}"
 }
 

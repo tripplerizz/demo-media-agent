@@ -76,7 +76,7 @@ apis  ─▶  network  ─▶  iam  ─▶  storage  ─▶  agent_engine
 |---|---|
 | `apis` | Enables `aiplatform`, `storage`, `compute`, `discoveryengine`, `iamcredentials`, `serviceusage`, `cloudresourcemanager` |
 | `network` | One VPC + regional subnet (Private Google Access on) + a PSC **network attachment** — the private interface target for Agent Engine. Cloud NAT only if `enable_cloud_nat = true` |
-| `iam` | The agent runtime SA (`roles/aiplatform.user` + `roles/logging.logWriter`), optional CI deploy SA, `actAs` for the deployer, and `roles/compute.networkAdmin` for the Google-managed Vertex AI service agents (required so a private deploy can update the PSC attachment allowlist; emails derived from the project number, agents force-provisioned via `google_project_service_identity`) |
+| `iam` | The agent runtime SA (`roles/aiplatform.user` + `roles/logging.logWriter` + `roles/serviceusage.serviceUsageConsumer`), optional CI deploy SA, `actAs` for the deployer, and `roles/compute.networkAdmin` for the Google-managed Vertex AI service agents (required so a private deploy can update the PSC attachment allowlist; emails derived from the project number, agents force-provisioned via `google_project_service_identity`) |
 | `storage` | Four private buckets (uploads / brand-assets / outputs / staging) with member-level IAM only |
 | `agent_engine` | `null_resource` + `local-exec` wrapper that runs `deployment/deploy_agent_engine.py` (there is no GA-native Terraform resource for Agent Engine), keyed on a source hash of `app/` so only code changes trigger a redeploy |
 
@@ -271,8 +271,10 @@ Notes:
   (`identity_type=SERVICE_ACCOUNT`); Gemini Enterprise invokes it via IAM;
   humans read outputs only through the viewer group binding.
 - **Least privilege:** the agent SA holds `roles/aiplatform.user`,
-  `roles/logging.logWriter`, and per-bucket object roles — nothing
-  project-wide beyond that.
+  `roles/logging.logWriter`, `roles/serviceusage.serviceUsageConsumer`
+  (custom-SA runtimes bill API calls to the project via
+  `X-Goog-User-Project`, which requires it), and per-bucket object roles —
+  nothing project-wide beyond that.
 
 ## Environments & cleanup
 
