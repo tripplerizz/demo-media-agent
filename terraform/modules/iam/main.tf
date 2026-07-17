@@ -21,6 +21,15 @@ resource "google_project_iam_member" "agent_aiplatform_user" {
   member  = "serviceAccount:${google_service_account.agent.email}"
 }
 
+# Agent SA: write runtime logs to Cloud Logging. The runtime executes AS this
+# custom SA, and the app's google-cloud-logging writes (e.g. register_feedback)
+# need an explicit logWriter grant in a fresh project.
+resource "google_project_iam_member" "agent_log_writer" {
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.agent.email}"
+}
+
 # ---- Optional Terraform / CI deploy service account ----
 resource "google_service_account" "deploy" {
   count = var.create_deploy_sa ? 1 : 0

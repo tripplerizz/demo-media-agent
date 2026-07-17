@@ -6,7 +6,9 @@
 # app/ package imports at runtime. Deploy-host-only tooling (click, vertexai
 # deploy SDK, terraform) is NOT listed here.
 
-google-adk
+# <2.0.0: the runtime build always installs the newest match, and the AdkApp
+# template (and aiplatform's own adk extra) are built against the 1.x line.
+google-adk>=1.18.0,<2.0.0
 google-genai>=1.40.0
 google-cloud-storage>=2.18.0
 google-cloud-aiplatform[agent-engines]>=1.130.0
