@@ -286,3 +286,110 @@ Notes:
   Engine instance is created by the deploy wrapper (outside Terraform state) —
   if destroy doesn't remove it, delete it in the Vertex AI console / SDK and
   remove its Gemini Enterprise registration.
+
+---
+
+## API costs
+
+Everything below is Vertex AI **Standard tier, `global` endpoint**, in USD, as
+of 2026-07. Rates change — treat these as a model, not a quote, and confirm
+against [Vertex AI pricing](https://cloud.google.com/vertex-ai/generative-ai/pricing)
+before committing to a budget.
+
+### Models this agent calls
+
+| Role | Model | Configured by | Called from |
+| --- | --- | --- | --- |
+| Text / orchestration | `gemini-flash-latest` | `GEMINI_TEXT_MODEL` env var (unset by default) | `app/agent.py` + all three sub-agents |
+| Image edit / outpaint | `gemini-3.1-flash-image` | `IMAGE_MODEL` / `var.image_model` | `app/tools/image_tools.py`, `app/tools/color_tools.py` |
+| Video generation | `veo-3.1-generate-001` | `VIDEO_MODEL` / `var.video_model` | `app/tools/video_tools.py` |
+
+### Unit rates
+
+| Item | Rate |
+| --- | --- |
+| `gemini-3.1-flash-image` — input (text + image) | $0.50 / 1M tokens |
+| `gemini-3.1-flash-image` — **image output** | $60 / 1M tokens → 1K image = 1,120 tok = **$0.067 / image** |
+| `gemini-3.1-flash-image` — text output | $3 / 1M tokens |
+| Image sent *as input* | ~1,120 tokens ≈ $0.00056 each |
+| `veo-3.1` — video **+ audio**, 720p/1080p | **$0.40 / second** (4K: $0.60) |
+| `veo-3.1` — video, no audio, 720p/1080p | $0.20 / second |
+| `veo-3.1-fast` — video + audio, 720p | $0.10 / second |
+| Agent Engine compute | $0.085 / vCPU-hour |
+| Text model (see caveat 1 below) | $0.50–$1.50 in / $3.00–$7.50 out per 1M tokens |
+
+### Cost per user action
+
+The number of API calls per action is **not** one-to-one with tool calls:
+
+| User action | API calls | Cost |
+| --- | --- | --- |
+| **Aspect-ratio variants** (`generate_aspect_ratio_variants`) | **8** image calls — one per supported ratio, each re-sending the source image | **~$0.54** |
+| **Color correction** (`color_correct_image`) | 1 image call, 1–2 input images (source + brand reference if one exists) | **~$0.068** |
+| **Video generation** (`generate_video_from_image`) | 1 Veo call — hardcoded 8 s, audio on, 720p | **~$3.20** |
+| Text orchestration per completed task | ~3–5 calls (route → transfer → tool → summarize; video adds prompt-crafting turns) | ~$0.01–0.04 |
+
+> **Video dominates.** One 8-second clip costs roughly as much as six full
+> aspect-ratio runs or 47 color corrections. Model your budget off expected
+> video volume first; the image paths are rounding error next to it.
+
+**Quick monthly estimate:**
+
+```
+monthly ≈ (videos × $3.20) + (resizes × $0.54) + (corrections × $0.07) + (tasks × $0.03)
+```
+
+e.g. 100 videos + 200 resizes + 300 corrections/month ≈ $320 + $108 + $21 + ~$18 ≈ **$467**.
+
+### Four things that inflate the bill unexpectedly
+
+1. **`gemini-flash-latest` is an unpinned alias**, and Terraform never sets
+   `GEMINI_TEXT_MODEL` — so the text tier is whatever Google hot-swaps in.
+   The current spread across Flash generations is $0.50–$1.50 input and
+   $3.00–$7.50 output per 1M tokens: a ~2.5× swing in your text bill with no
+   code change on your side. **Pin an explicit model** if you need a
+   predictable line item.
+2. **Uploaded images are re-billed on every turn.** `prepare_request` strips
+   raw `inline_data` but appends a `file_data` part pointing at the GCS object,
+   which the text model fetches and tokenizes (~1,120 tok/image). That part
+   stays in session history, so a 10-turn conversation with two uploads pays
+   for ~22k image-input tokens, not 2.2k. Long sessions cost more than short
+   ones for the same work.
+3. **The resize tool fans out 8×.** `supported_aspect_ratios()` is read from
+   the SDK at runtime, not hardcoded — if a future SDK adds ratios, the
+   per-request cost rises automatically with no change here.
+4. **Veo polling burns Agent Engine compute.** `generate_video_from_image`
+   blocks in-request for up to 600 s at 5 s intervals. Only ~$0.01/video, but
+   it also occupies a runtime slot for the duration.
+
+Retries are safe on cost: `retry_options=attempts=3` can bill up to 3× a turn,
+but Vertex charges only HTTP 200 responses, so retried 5xx/4xx are free.
+
+### Levers to cut cost
+
+| Lever | Change | Effect |
+| --- | --- | --- |
+| Cheaper video | `VIDEO_MODEL=veo-3.1-fast-generate-001` | $3.20 → **$0.80** per clip (4×) |
+| Drop video audio | `generate_audio=False` in `video_tools.py` | $3.20 → **$1.60** per clip (2×) |
+| Shorter clips | lower `duration_seconds` (currently 8) | linear — Veo bills per second |
+| Fewer ratios | filter `supported_aspect_ratios()` to the ones you ship | linear in call count |
+| Cheaper text | pin `GEMINI_TEXT_MODEL` to a Flash-Lite tier | up to ~5× off the text line |
+
+### Verifying real spend
+
+Per-model cost lands in Cloud Billing under the Vertex AI service. To see it
+broken out:
+
+```bash
+# Enable BigQuery billing export first, then:
+bq query --use_legacy_sql=false '
+SELECT sku.description, SUM(cost) AS usd
+FROM `<BILLING_DATASET>.gcp_billing_export_v1_<ACCOUNT_ID>`
+WHERE service.description = "Vertex AI"
+  AND usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
+GROUP BY 1 ORDER BY usd DESC'
+```
+
+Set a budget alert on the project before opening the agent to a wide user
+group — a single user looping video generation can spend faster than any other
+path in this system.
